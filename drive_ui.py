@@ -27,7 +27,7 @@ if mode != "test":
 root = tk.Tk()
 root.title("DriveDrop   •   Google Диск")
 root.geometry("940x520")
-root.minsize(850, 460)
+root.minsize(930, 460)
 style = ttk.Style()
 style.theme_use("vista")
 style.configure("Treeview", rowheight=30, font=("Segoe UI", 10))
@@ -140,14 +140,8 @@ def local_drive():
             if not mount_drive.present():
                 progress("Подключение H:…", 0)
                 mount_drive.mount()
-            name = ct.create_unicode_buffer(256)
             drive = "H:/"
-            if (
-                not ct.windll.kernel32.GetVolumeInformationW(
-                    "H:" + chr(92), name, 256, None, None, None, None, 0
-                )
-                or name.value != "DriveDrop"
-            ):
+            if not mount_drive.own_volume():
                 raise OSError(
                     "Диск H: занят или недоступен. Проверьте подключение и вход в Google."
                 )
@@ -376,6 +370,7 @@ def close():
 
 db.execute("UPDATE jobs SET state='В очереди' WHERE state='В работе'")
 btn(buttons, "Диск H:", local_drive)
+btn(buttons, "Просмотр", lambda: th.Thread(target=mount_drive.open_view, daemon=True).start())
 btn(buttons, "В браузере", open_folder)
 if (PRIV / "client.json").exists():
     btn(header, "Повторить вход", lambda: login("saved"), "right")

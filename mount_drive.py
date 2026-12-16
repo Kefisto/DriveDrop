@@ -2,12 +2,14 @@
 
 import ctypes as ct
 from pathlib import Path
-import os, subprocess as sp, sys, time, threading
+import os, subprocess as sp, sys, time
 
 BASE = Path(__file__).resolve().parent
 PRIV = BASE / "private"
 CONF = PRIV / "google.conf"
 LETTER = "H:"
+SHARE = r"\\DriveDrop\DriveDrop"
+VIEW = PRIV / "DriveDrop - read only"
 SETTING = PRIV / "cache-path.txt"
 CACHE = (
     Path(SETTING.read_text(encoding="utf-8-sig").strip()) if SETTING.exists() else PRIV / "cache"
@@ -23,7 +25,14 @@ def present():
 
 
 def own_volume():
-    label = ct.create_unicode_buffer(256)
+    label = ct.create_unicode_buffer(512)
+    if K.GetDriveTypeW(LETTER + chr(92)) == 4:
+        size = ct.c_ulong(len(label))
+        return (
+            ct.windll.mpr.WNetGetConnectionW(LETTER, label, ct.byref(size)) == 0
+            and label.value.casefold() == SHARE.casefold()
+        )
+    # Also recognize the fixed volume during an upgrade.
     return bool(
         present()
         and K.GetVolumeInformationW(LETTER + chr(92), label, 256, None, None, None, None, 0)
@@ -40,12 +49,35 @@ def lock(name):
     return handle
 
 
+def writer_running():
+    # Keep one writer for this cache even during a transient drive-letter loss.
+    try:
+        pid = int((PRIV / "mount.pid").read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return False
+    if not 0 < pid < 2**32:
+        return False
+    K.OpenProcess.restype = ct.c_void_p
+    h = K.OpenProcess(0x1000, False, pid)
+    if not h:
+        return False
+    try:
+        size = ct.c_uint32(32768)
+        path = ct.create_unicode_buffer(size.value)
+        return bool(
+            K.QueryFullProcessImageNameW(ct.c_void_p(h), 0, path, ct.byref(size))
+            and Path(path.value) == BASE / "rclone.exe"
+        )
+    finally:
+        K.CloseHandle(ct.c_void_p(h))
+
+
 def mount(startup=False):
     handle = lock("mount_H_v1")
     if not handle:
         return
     try:
-        if present() or not CONF.is_file() or not CACHE.parent.is_dir():
+        if present() or writer_running() or not CONF.is_file() or not CACHE.parent.is_dir():
             return
         if LOG.exists() and LOG.stat().st_size > 2097152:
             LOG.replace(PRIV / "mount.previous.log")
@@ -56,8 +88,9 @@ def mount(startup=False):
             LETTER,
             "--config",
             CONF,
+            "--network-mode",
             "--volname",
-            "DriveDrop",
+            SHARE,
             "--vfs-cache-mode",
             "full",
             "--cache-dir",
@@ -79,9 +112,9 @@ def mount(startup=False):
             "--vfs-write-back",
             "2s",
             "--dir-cache-time",
-            "1m",
+            "10m",
             "--poll-interval",
-            "10s",
+            "1m",
             "--transfers",
             "128",
             "--checkers",
@@ -112,7 +145,11 @@ def mount(startup=False):
                 stderr=out,
                 creationflags=sp.CREATE_NO_WINDOW,
             )
-        # Hold the mount lock until the letter appears or this process finishes.
+        (PRIV / "mount.pid").write_text(str(proc.pid), encoding="ascii")
+        # A momentary loss of the drive letter must not start another writer.
+        if startup:
+            proc.wait()
+            return
         while proc.poll() is None and not present():
             time.sleep(0.5)
     finally:
@@ -128,7 +165,7 @@ def supervise():
         while True:
             try:
                 if not present() and CONF.is_file():
-                    mount()
+                    mount(startup=True)
                 if present():
                     delay = 3
                     time.sleep(10)
@@ -152,6 +189,74 @@ def ensure_monitor():
     )
 
 
+def view_folder():
+    """Separate, on-demand read-only stream. Never share the writable VFS cache."""
+    handle = lock("preview_v1")
+    if not handle:
+        return None
+    try:
+        if not CONF.is_file():
+            return None
+        if not os.path.lexists(VIEW):
+            log = PRIV / "preview.log"
+            with log.open("ab") as out:
+                proc = sp.Popen(
+                    [
+                        BASE / "rclone.exe",
+                        "mount",
+                        "drop:DriveDrop",
+                        VIEW,
+                        "--config",
+                        CONF,
+                        "--read-only",
+                        "--vfs-cache-mode",
+                        "off",
+                        "--cache-dir",
+                        PRIV / "view-cache",
+                        "--dir-cache-time",
+                        "5m",
+                        "--poll-interval",
+                        "30s",
+                        "--buffer-size",
+                        "4M",
+                        "--file-perms",
+                        "0400",
+                        "--dir-perms",
+                        "0500",
+                        "--log-file",
+                        log,
+                        "--log-level",
+                        "ERROR",
+                    ],
+                    cwd=BASE,
+                    stdin=sp.DEVNULL,
+                    stdout=out,
+                    stderr=out,
+                    creationflags=sp.CREATE_NO_WINDOW,
+                )
+            for _ in range(120):
+                if proc.poll() is not None:
+                    return None
+                if VIEW.is_dir():
+                    break
+                time.sleep(0.25)
+        if VIEW.is_dir() and VIEW.lstat().st_file_attributes & 1024:
+            return VIEW
+        return None
+    finally:
+        K.CloseHandle(ct.c_void_p(handle))
+
+
+def open_view():
+    view = view_folder()
+    if view:
+        os.startfile(view)
+    else:
+        ct.windll.user32.MessageBoxW(
+            None, "Не удалось открыть просмотр. Проверьте вход в DriveDrop.", "DriveDrop", 48
+        )
+
+
 def open_drive():
     ensure_monitor()
     for _ in range(60):
@@ -169,6 +274,8 @@ def open_drive():
 if __name__ == "__main__":
     if "startup" in sys.argv:
         supervise()
+    elif "view" in sys.argv:
+        open_view()
     elif "open" in sys.argv:
         open_drive()
     else:

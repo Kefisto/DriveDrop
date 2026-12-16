@@ -41,6 +41,7 @@ function New-DriveDropShortcut($location,$name,$scriptName,$mode){
 }
 New-DriveDropShortcut Desktop 'DriveDrop' 'drive_ui.py' show
 New-DriveDropShortcut Desktop 'Open DriveDrop (H)' 'mount_drive.py' open
+New-DriveDropShortcut Desktop 'DriveDrop - read only' 'mount_drive.py' view
 New-DriveDropShortcut Startup 'DriveDrop H' 'mount_drive.py' startup
 New-DriveDropShortcut SendTo 'DriveDrop' 'drive_ui.py' copy
 Start-Process -FilePath $pythonw -ArgumentList 'drive_ui.py setup' -WorkingDirectory $dest
