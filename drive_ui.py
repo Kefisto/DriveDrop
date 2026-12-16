@@ -380,10 +380,19 @@ else:
     btn(header, "Личный JSON", lambda: login(True), "right")
 btn(buttons, "+ Файлы", lambda: add(False))
 btn(buttons, "+ Папка", lambda: add(True))
-count = ttk.Combobox(buttons, state="readonly", values=[4, 8, 16, 32, 64, 96, 128], width=5)
-count.set(128)
+db.execute("CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY, value INTEGER)")
+saved = db.execute("SELECT value FROM preferences WHERE key='transfers'").fetchone()
+count = ttk.Combobox(buttons, state="readonly", values=TRANSFER_COUNTS, width=5)
+count.set(saved[0] if saved and saved[0] in TRANSFER_COUNTS else DEFAULT_TRANSFERS)
+
+
+def save_limit(event):
+    db.execute("INSERT OR REPLACE INTO preferences VALUES('transfers',?)", (int(count.get()),))
+
+
+count.bind("<<ComboboxSelected>>", save_limit)
 count.pack(side="right")
-ttk.Label(buttons, text="Параллельных передач   ").pack(side="right")
+ttk.Label(buttons, text="Лимит следующей задачи   ").pack(side="right")
 pause = btn(bottom, "Пауза", toggle)
 btn(bottom, "Повторить", lambda: selected(True))
 btn(bottom, "Убрать из списка", lambda: selected(False))

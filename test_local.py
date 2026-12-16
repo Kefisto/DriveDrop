@@ -60,3 +60,16 @@ with tempfile.TemporaryDirectory() as root:
     assert len(j.batch(selected, dest.as_posix())) == len(selected)
     assert not (dest / "not-selected").exists()
     print("batch OK")
+
+meter = RateMeter(256)
+text, pct = meter.describe(
+    dict(elapsedTime=10, transfers=120, bytes=10485760, totalBytes=20971520, transferring=[{}, {}])
+)
+assert "2/256" in text and "12.0 файл/с" in text and "1.0 МиБ/с" in text and pct == 50
+text, pct = meter.describe(
+    dict(elapsedTime=20, transfers=150, bytes=20971520, totalBytes=20971520, eta=0)
+)
+assert "3.0 файл/с" in text and pct == 100
+text, pct = meter.describe(dict(elapsedTime=1, transfers=0, bytes=0))
+assert "0.0 файл/с" in text and pct == 0
+print("rate meter OK")

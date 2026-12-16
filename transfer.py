@@ -1,3 +1,4 @@
+from collections import deque
 from pathlib import Path
 from mount_drive import CACHE
 import os, sys, subprocess as sp, threading as th, hashlib, json, sqlite3, time, ctypes as ct, re, tempfile
@@ -137,8 +138,46 @@ def snapshot(p, stop):
     return out
 
 
+TRANSFER_COUNTS = (4, 8, 16, 32, 64, 96, 128, 192, 256, 384, 512)
+DEFAULT_TRANSFERS = 128
+
+
+class RateMeter:
+    """Track completed files and bytes over the last ten seconds of one copy."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.history = deque([(0.0, 0, 0)])
+
+    def describe(self, stats):
+        elapsed = float(stats.get("elapsedTime") or 0)
+        files = int(stats.get("transfers") or 0)
+        sent = int(stats.get("bytes") or 0)
+        total = int(stats.get("totalBytes") or 0)
+        busy = len(stats.get("transferring") or [])
+        previous = self.history[-1]
+        if elapsed < previous[0] or files < previous[1] or sent < previous[2]:
+            self.history.clear()
+        self.history.append((elapsed, files, sent))
+        while len(self.history) > 1 and self.history[1][0] <= elapsed - 10:
+            self.history.popleft()
+        t0, f0, b0 = self.history[0]
+        dt = max(0.001, elapsed - t0)
+        eta = stats.get("eta")
+        left = (
+            f"   •   ~{int(eta) // 60} мин {int(eta) % 60} с"
+            if eta is not None and eta >= 0
+            else ""
+        )
+        text = (
+            f"Активны {busy}/{self.limit}   •   Отправлено {files}   •   {(files - f0) / dt:.1f} файл/с"
+            f"   •   {(sent - b0) / dt / 1048576:.1f} МиБ/с   •   {sent / 1048576:.1f}/{total / 1048576:.1f} МиБ{left}"
+        )
+        return text, min(100, 100 * sent / max(1, total))
+
+
 class Job:
-    def __init__(self, status, stop, n=128):
+    def __init__(self, status, stop, n=DEFAULT_TRANSFERS):
         self.status = status
         self.stop = stop
         self.n = n
@@ -186,6 +225,7 @@ class Job:
         ) as proc:
 
             def logs():
+                meter = RateMeter(self.n)
                 for line in proc.stderr:
                     try:
                         j = json.loads(line)
@@ -193,14 +233,7 @@ class Job:
                             errors.append(str(j.get("object", "")) + " " + j.get("msg", ""))
                         s = j.get("stats")
                         if s and args[0] in ("copy", "copyto"):
-                            speed = s.get("speed", 0) / 1048576
-                            eta = s.get("eta")
-                            self.status(
-                                f"{len(s.get('transferring') or [])} из {self.n}    •    {s['bytes'] / 1048576:.1f} / {s['totalBytes'] / 1048576:.1f} МБ    •    {speed:.1f} МБ/с    •    ещё {int(eta) // 60} мин {int(eta) % 60} с"
-                                if eta is not None
-                                else f"{s['bytes'] / 1048576:.1f} МБ    •    {speed:.1f} МБ/с    •    расчёт времени",
-                                100 * s["bytes"] / max(1, s["totalBytes"]),
-                            )
+                            self.status(*meter.describe(s))
                     except Exception:
                         pass
 
@@ -253,7 +286,7 @@ class Job:
                 "--hash",
                 "--hash-type",
                 "MD5",
-                *(["-R", "--files-only"] if folder else ["--stat"]),
+                *(["-R", "--files-only", "--fast-list"] if folder else ["--stat"]),
             )
         )
         self.verify(p, folder, before, raw)
