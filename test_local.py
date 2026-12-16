@@ -73,3 +73,11 @@ assert "3.0 файл/с" in text and pct == 100
 text, pct = meter.describe(dict(elapsedTime=1, transfers=0, bytes=0))
 assert "0.0 файл/с" in text and pct == 0
 print("rate meter OK")
+
+
+assert DEFAULT_TRANSFERS in TRANSFER_COUNTS
+for n, interval, burst in ((48, "16ms", "20"), (256, "20ms", "100")):
+    opts = Job(None, th.Event(), n).tuning
+    assert opts[opts.index("--transfers") + 1] == str(n)
+    assert opts[opts.index("--drive-pacer-min-sleep") + 1] == interval
+    assert opts[opts.index("--drive-pacer-burst") + 1] == burst

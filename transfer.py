@@ -138,8 +138,8 @@ def snapshot(p, stop):
     return out
 
 
-TRANSFER_COUNTS = (4, 8, 16, 32, 64, 96, 128, 192, 256, 384, 512)
-DEFAULT_TRANSFERS = 128
+TRANSFER_COUNTS = (4, 8, 16, 32, 48, 64, 96, 128, 192, 256, 384, 512)
+DEFAULT_TRANSFERS = 48
 
 
 class RateMeter:
@@ -191,7 +191,9 @@ class Job:
             "--drive-chunk-size",
             "8M",
             "--drive-pacer-min-sleep",
-            "20ms",
+            "16ms" if n <= 64 else "20ms",
+            "--drive-pacer-burst",
+            "20" if n <= 64 else "100",
             "--bwlimit",
             "off",
             "--fast-list",
