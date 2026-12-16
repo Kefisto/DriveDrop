@@ -1,0 +1,62 @@
+from transfer import *
+
+with tempfile.TemporaryDirectory() as d:
+    src = Path(d) / "файлы"
+    src.mkdir()
+    dest = Path(d) / "cloud"
+    dest.mkdir()
+    f = src / "проверка.txt"
+    f.write_text("data")
+    (src / "empty").touch()
+    j = Job(print, th.Event())
+    for p in (src, f):
+        j.execute(p, "copy", dest.as_posix())
+        j.execute(p, "check", dest.as_posix())
+    f.write_text("test")
+    try:
+        j.execute(f, "move", dest.as_posix())
+    except Exception as e:
+        print(e)
+    else:
+        raise Exception("conflict missed")
+    assert (dest / f.name).read_text() == "data"
+    j.stop.set()
+    try:
+        j.execute(src, "copy", dest.as_posix())
+    except Paused:
+        print("pause OK")
+    else:
+        raise Exception("missed pause")
+    j.stop.clear()
+    f.write_text("data")
+    verified = j.execute(src, "copy", dest.as_posix())
+    f.write_text("edited")
+    try:
+        recycle(src, verified, j.stop)
+    except ValueError:
+        print("changed file protected")
+    else:
+        raise Exception("changed file missed")
+    assert f.exists()
+    c = src / "client_secret_123.json"
+    c.touch()
+    try:
+        j.execute(src, "copy", dest.as_posix())
+    except ValueError:
+        print("credential protected")
+    else:
+        raise Exception("missed client JSON")
+    assert not (dest / src.name / c.name).exists()
+with tempfile.TemporaryDirectory() as root:
+    src = Path(root) / "batch"
+    src.mkdir()
+    dest = Path(root) / "cloud"
+    dest.mkdir()
+    selected = [src / f"{i} файл.txt" for i in range(160)]
+    for f in selected:
+        f.write_bytes(os.urandom(256))
+    (src / "not-selected").touch()
+    j = Job(lambda *args: None, th.Event())
+    assert len(j.batch(selected, dest.as_posix())) == len(selected)
+    assert not (dest / "not-selected").exists()
+    print("batch OK")

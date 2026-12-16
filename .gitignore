@@ -1,0 +1,9 @@
+*
+!.gitignore
+!README.md
+!install.ps1
+!drive_ui.py
+!mount_drive.py
+!transfer.py
+!menu.py
+!test_local.py
